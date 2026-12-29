@@ -1,0 +1,4 @@
+# Runtime: stdlib only for the generator (no heavy deps)
+# Dev:
+pytest>=8
+ruff>=0.6
