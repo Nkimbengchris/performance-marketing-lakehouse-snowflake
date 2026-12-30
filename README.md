@@ -1,84 +1,49 @@
-# Performance Marketing Lakehouse — Snowflake
+# Campaign performance on Snowflake
 
-A performance marketing team spends across Google Ads, Meta, DV360, The Trade Desk, and Yahoo while money is still in flight. If the numbers are wrong, a bad optimisation gets applied to a live campaign. This repo builds the data layer that makes those numbers trustworthy: ingest every platform's daily export, validate it, normalise it into one model, and serve one gold table a media buyer can act on at 9am.
+**Can a media buyer trust the cost per conversion after a platform resends a file?** Five buying platforms report spend. A duplicate ad can inflate the total while leaving a ratio looking plausible. This project checks the ad records before replacing the reporting table.
 
-**Stack:** Snowflake · Python 3.11 · SQL · GitHub Actions CI
-**Pattern:** Medallion — Bronze (raw) → Silver (normalised) → Gold (marts)
-**Data:** 100% synthetic, fictional entertainment and travel campaigns. No real ad account, no credentials, no PII — raw email is never stored, only SHA-256 + RampID.
+| Synthetic sample | Ad rows | Campaign rows | Spend | Conversions | Blended cost |
+|---|---:|---:|---:|---:|---:|
+| 14 days, seed 42 | 3,150 | 630 | $1,689,636.22 | 54,890 | $30.78 |
+
+[Quality rules](sql/05_quality_checks.sql) · [Publication SQL](sql/04_gold.sql) · [Failure tests](tests/test_reconciliation.py) · [Buyer queries](sql/06_buyer_questions.sql)
 
 ```mermaid
 flowchart LR
-    A[Google Ads · Meta<br/>DV360 · Trade Desk · Yahoo] --> B[(Bronze<br/>raw, append-only)]
-    C[Innovid creative] --> B
-    D[LiveRamp identity] --> B
-    E[DMP audience] --> B
-    B -->|quality checks| F[Silver<br/>one common shape]
-    F --> G[(Gold<br/>CAMPAIGN_PERFORMANCE)]
-    G --> H[Buyer questions<br/>CPA · creative · audience]
+  A[Five buying platforms] --> B[Bronze ads]
+  B --> C[Silver ad records]
+  C --> D{Quality checks}
+  D -->|Pass| E[Gold campaign performance]
+  D -->|Fail| F[Keep previous report]
+  G[Creative and audience feeds] --> H[Separate analysis]
+  I[Synthetic identity feed] --> J[Bronze only]
 ```
 
-## What this demonstrates
+## Run without a Snowflake account
 
-- **Multi-source ingestion design** — eight source feeds (five buying platforms, creative measurement, identity, audience) landed raw in bronze with `_loaded_at` audit columns and a stage + file-format load pattern.
-- **Normalisation as the silver job** — five platforms with five schemas conformed into one `CAMPAIGN_DAILY` shape: one row per campaign / platform / channel / day, common metrics only, no business logic smuggled into staging.
-- **Gold as a contract** — CTR, CPC, and CPA are defined exactly once in `GOLD.CAMPAIGN_PERFORMANCE`, with `NULLIF` guards so zero-conversion campaigns report NULL CPA instead of dividing by zero or lying.
-- **Quality gates before gold** — row-count and spend reconciliation by source, duplicate detection, impossible-value checks (negative spend, clicks > impressions), and freshness checks. If a check returns rows, gold does not build.
-- **Cost as a feature** — XS warehouse, 60-second auto-suspend, and a credit-check script. The full load is designed to cost well under one credit.
-- **Privacy by design** — identity data carries hashed email + RampID only; a test asserts no raw email can appear in the generated identity file.
-- **Tested generator, CI on every push** — the synthetic data generator (336,520 rows at large scale: 90 days, 12 campaigns, ad level) is unit-tested, linted with ruff, and exercised in GitHub Actions.
-
-## Repository structure
-
-```
-├── src/generate_data.py   # Synthetic dataset generator (CLI, --scale small|medium|large)
-├── sql/
-│   ├── 01_setup.sql       # Warehouse, database, schemas, stage, file format
-│   ├── 02_bronze.sql      # Bronze tables + COPY INTO loads
-│   ├── 03_silver.sql      # Normalised CAMPAIGN_DAILY view
-│   ├── 04_gold.sql        # CAMPAIGN_PERFORMANCE mart (CTR/CPC/CPA defined once)
-│   ├── 05_quality_checks.sql
-│   └── 06_buyer_questions.sql
-├── tests/                 # pytest: generator behaviour + SQL hygiene
-├── docs/                  # Architecture, data dictionary, ad-platform notes
-└── scripts/check_credits.sql
-```
-
-## Quickstart
+Use Python 3.12 in a fresh environment. All data is fictional.
 
 ```bash
-git clone https://github.com/Nkimbengchris/performance-marketing-lakehouse-snowflake.git
-cd performance-marketing-lakehouse-snowflake
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# Generate data (large = 90 days, 12 campaigns, ad level, 336,520 rows)
-python3 src/generate_data.py --scale large
-# small = 14 days / 3 campaigns for a first smoke test
-
-# Verify locally
-pytest -q
+python -m pip install -r requirements.txt
+python src/generate_data.py --scale small
+make check
 ```
 
-Then in Snowflake (Snowsight worksheet, XS warehouse only):
+The tests run the Silver view, quality view and Gold aggregation in DuckDB. They check totals by day and platform and inject duplicates in each feed. This local test excludes Snowflake file loading, privileges and procedural SQL.
 
-1. Run `sql/01_setup.sql`.
-2. Upload `data/*.csv` to `@BRONZE.PM_STAGE`.
-3. Run `sql/02_bronze.sql` through `sql/06_buyer_questions.sql` in order.
-4. Finish with `ALTER WAREHOUSE PM_WH SUSPEND;`
+## Run in a Snowflake sandbox
 
-## Design rules
+1. Run [setup](sql/01_setup.sql) in a dedicated sandbox. Upload the eight small CSV files to `@BRONZE.PM_STAGE` using the exact filenames. Warehouse usage can incur charges.
+2. Run [Bronze](sql/02_bronze.sql) and [Silver](sql/03_silver.sql). Each Bronze table keeps the source fields and adds a load timestamp. Use one writer and finish all loads before evaluating the batch.
+3. Install [the quality view](sql/05_quality_checks.sql). An empty result means the checks passed. Inspect failures before proceeding.
+4. Run [the whole Gold block](sql/04_gold.sql). It checks the view again and raises an exception on any failure. Run the [buyer queries](sql/06_buyer_questions.sql) and suspend the warehouse when finished.
 
-1. **Bronze is raw.** No cleaning, no renames, append-only, `_loaded_at` on every table. If bronze is wrong, reload it — that is the point.
-2. **Silver normalises, nothing more.** Rename, cast, conform. Business logic lives in gold.
-3. **Gold is the contract.** One grain, one definition of CTR/CPC/CPA. If two dashboards disagree, gold is wrong — fix gold.
-4. **No invented numbers.** Synthetic data is labelled synthetic. Production claims need a real result.
-5. **No secrets in git, no raw PII.** Hashed identity only.
-6. **Cost is a feature.** XS warehouse, auto-suspend, suspend after demos.
+## Decisions and limits
 
-## Status
+Cost per conversion is total spend divided by total reported conversions. An ad with spend and no conversions still contributes cost. When the denominator is zero, the metric is NULL. Cross-platform attribution can overlap, so this cannot count distinct customers.
 
-The generator, medallion SQL, quality checks, and tests are built and verified locally (5 tests passing, generator exercised at small scale in CI). Loading into a live Snowflake account is the next step, so no production Snowflake results are claimed here. Roadmap: materialised `stg_*` tables with formal tests, incremental loads with streams/tasks and observability, then RBAC + masking and zero-copy-clone dev/prod separation.
+Silver retains ad IDs to detect duplicate deliveries. Gold has one row per day, campaign ID, platform and channel. A name conflict at that grain fails validation. Creative, audience and identity records use different keys and could multiply spend if joined directly.
 
-## License
+The coverage check expects five platforms on each observed day. A day missing from every feed needs an external calendar. The sample assumes a single writer and a stable source during publication. Production ingestion would also need a batch manifest, immutable file versions and a correction policy.
 
-MIT — see `LICENSE`. Synthetic data only.
+[Architecture](docs/ARCHITECTURE.md) · [Data dictionary](docs/DATA_DICTIONARY.md) · [Platform notes](docs/AD_PLATFORMS.md)

@@ -7,7 +7,7 @@ All data is synthetic, fictional entertainment and travel campaigns. Dates: 2026
 ### `BRONZE.GOOGLE_ADS_DAILY` — grain: one ad per channel per day
 | Column | Type | Notes |
 |---|---|---|
-| DATE | DATE | Load date |
+| DATE | DATE | Reporting date |
 | CAMPAIGN_ID / CAMPAIGN_NAME | STRING | e.g. `FILM_TRAILER` |
 | CHANNEL | STRING | Search / YouTube / Display |
 | AD_ID | STRING | Unique per ad |
@@ -32,8 +32,8 @@ Same common columns, plus `LINE_ITEM`, `WIN_RATE_PCT`, `FREQUENCY`, `VIEWABLE_IM
 
 ## Silver
 
-### `SILVER.CAMPAIGN_DAILY` (view) — grain: campaign / platform / channel / day
-Common columns only: `DATE, CAMPAIGN_ID, CAMPAIGN_NAME, CHANNEL, PLATFORM, IMPRESSIONS, CLICKS, SPEND_USD, CONVERSIONS`. Platform-specific columns are dropped here on purpose — they stay in Bronze.
+### `SILVER.CAMPAIGN_DAILY` (view) — grain: ad / campaign / platform / channel / day
+Common columns only: `DATE, AD_ID, CAMPAIGN_ID, CAMPAIGN_NAME, CHANNEL, PLATFORM, IMPRESSIONS, CLICKS, SPEND_USD, CONVERSIONS`. Platform-specific columns are dropped here on purpose — they stay in Bronze.
 
 ## Gold
 

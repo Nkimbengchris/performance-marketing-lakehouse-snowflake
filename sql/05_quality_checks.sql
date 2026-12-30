@@ -1,32 +1,30 @@
--- 05_quality_checks.sql — Run AFTER Bronze load, BEFORE Gold builds.
--- Grain: n/a (checks, not a model).
--- If any query returns rows, STOP. Fix Bronze, do not build Gold.
--- Next iteration: formalise as dbt-style tests (unique / not_null /
--- relationships) running in CI.
+-- Grain: one row per failed rule. Valid input returns zero rows.
 USE WAREHOUSE PM_WH;
 USE DATABASE PERFORMANCE_MARKETING;
 
--- Row counts + spend by source — expect ~equal across the 5 buying platforms
-SELECT 'google_ads' AS source, COUNT(*) AS rows, SUM(SPEND_USD) AS spend
-  FROM BRONZE.GOOGLE_ADS_DAILY
-UNION ALL SELECT 'meta', COUNT(*), SUM(SPEND_USD) FROM BRONZE.META_ADS_DAILY
-UNION ALL SELECT 'dv360', COUNT(*), SUM(SPEND_USD) FROM BRONZE.DV360_DAILY
-UNION ALL SELECT 'trade_desk', COUNT(*), SUM(SPEND_USD) FROM BRONZE.TRADE_DESK_DAILY
-UNION ALL SELECT 'yahoo', COUNT(*), SUM(SPEND_USD) FROM BRONZE.YAHOO_DSP_DAILY;
+CREATE OR REPLACE VIEW SILVER.QUALITY_FAILURES AS
+WITH ads AS (SELECT * FROM SILVER.CAMPAIGN_DAILY),
+duplicates AS (
+  SELECT PLATFORM, DATE, CAMPAIGN_ID, AD_ID
+  FROM ads GROUP BY PLATFORM, DATE, CAMPAIGN_ID, AD_ID HAVING COUNT(*) > 1
+), name_conflicts AS (
+  SELECT PLATFORM, DATE, CAMPAIGN_ID, CHANNEL FROM ads
+  GROUP BY PLATFORM, DATE, CAMPAIGN_ID, CHANNEL HAVING COUNT(DISTINCT CAMPAIGN_NAME) > 1
+), missing_platform AS (
+  SELECT DATE FROM ads GROUP BY DATE HAVING COUNT(DISTINCT PLATFORM) <> 5
+), checks AS (
+  SELECT 'empty_snapshot' AS rule_name, CASE WHEN COUNT(*) = 0 THEN 1 ELSE 0 END AS failures FROM ads
+  UNION ALL SELECT 'repeated_ad', COUNT(*) FROM duplicates
+  UNION ALL SELECT 'inconsistent_name', COUNT(*) FROM name_conflicts
+  UNION ALL SELECT 'incomplete_day', COUNT(*) FROM missing_platform
+  UNION ALL SELECT 'missing_key', COUNT(*) FROM ads WHERE DATE IS NULL OR
+    NULLIF(TRIM(CAMPAIGN_ID),'') IS NULL OR NULLIF(TRIM(AD_ID),'') IS NULL OR
+    NULLIF(TRIM(CHANNEL),'') IS NULL OR NULLIF(TRIM(CAMPAIGN_NAME),'') IS NULL
+  UNION ALL SELECT 'invalid_metric', COUNT(*) FROM ads WHERE
+    SPEND_USD IS NULL OR SPEND_USD < 0 OR IMPRESSIONS IS NULL OR IMPRESSIONS < 0 OR
+    CLICKS IS NULL OR CLICKS < 0 OR CLICKS > IMPRESSIONS OR
+    CONVERSIONS IS NULL OR CONVERSIONS < 0
+)
+SELECT rule_name, failures FROM checks WHERE failures > 0;
 
--- Duplicates: same ad, same day, more than once (expect 0)
-SELECT 'google_ads_dupes' AS check_name, COUNT(*) AS bad_rows FROM (
-  SELECT DATE, CAMPAIGN_ID, AD_ID, COUNT(*) c
-  FROM BRONZE.GOOGLE_ADS_DAILY GROUP BY 1,2,3 HAVING COUNT(*) > 1
-);
-
--- Impossible values: negative spend, clicks > impressions (expect 0 rows)
-SELECT * FROM BRONZE.GOOGLE_ADS_DAILY
-  WHERE SPEND_USD < 0 OR IMPRESSIONS < 0 OR CLICKS > IMPRESSIONS;
-SELECT * FROM BRONZE.META_ADS_DAILY
-  WHERE SPEND_USD < 0 OR IMPRESSIONS < 0 OR CLICKS > IMPRESSIONS;
-
--- Freshness: latest date loaded, by source
-SELECT MAX(DATE) AS latest_date FROM BRONZE.GOOGLE_ADS_DAILY
-UNION ALL SELECT MAX(DATE) FROM BRONZE.META_ADS_DAILY
-UNION ALL SELECT MAX(DATE) FROM BRONZE.DV360_DAILY;
+SELECT * FROM SILVER.QUALITY_FAILURES ORDER BY rule_name;

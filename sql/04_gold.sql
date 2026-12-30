@@ -1,12 +1,20 @@
--- 04_gold.sql — Marts: the contract the media team consumes.
--- Grain: one row per campaign / platform / channel / day.
--- CTR / CPC / CPA are defined ONCE here. If two dashboards disagree, Gold is wrong.
+-- Grain: campaign / platform / channel / day. Install 05_quality_checks.sql first.
 USE WAREHOUSE PM_WH;
 USE DATABASE PERFORMANCE_MARKETING;
 
-CREATE OR REPLACE TABLE GOLD.CAMPAIGN_PERFORMANCE AS
+-- Execute the whole anonymous block in one session, after ingestion is complete.
+EXECUTE IMMEDIATE $$
+DECLARE
+  failed_checks INTEGER;
+  bad_batch EXCEPTION (-20001, 'Gold unchanged. Inspect SILVER.QUALITY_FAILURES.');
+BEGIN
+  SELECT COUNT(*) INTO :failed_checks FROM SILVER.QUALITY_FAILURES;
+  IF (failed_checks > 0) THEN
+    RAISE bad_batch;
+  END IF;
+  CREATE OR REPLACE TABLE GOLD.CAMPAIGN_PERFORMANCE COPY GRANTS AS
 SELECT
-  DATE, CAMPAIGN_ID, CAMPAIGN_NAME, PLATFORM, CHANNEL,
+  DATE, CAMPAIGN_ID, MAX(CAMPAIGN_NAME) AS CAMPAIGN_NAME, PLATFORM, CHANNEL,
   SUM(IMPRESSIONS) AS IMPRESSIONS,
   SUM(CLICKS) AS CLICKS,
   SUM(SPEND_USD) AS SPEND_USD,
@@ -15,4 +23,7 @@ SELECT
   ROUND(SUM(SPEND_USD) / NULLIF(SUM(CLICKS), 0), 2) AS CPC_USD,
   ROUND(SUM(SPEND_USD) / NULLIF(SUM(CONVERSIONS), 0), 2) AS CPA_USD
 FROM SILVER.CAMPAIGN_DAILY
-GROUP BY 1,2,3,4,5;
+GROUP BY DATE, CAMPAIGN_ID, PLATFORM, CHANNEL;
+  RETURN 'Published campaign performance';
+END;
+$$;

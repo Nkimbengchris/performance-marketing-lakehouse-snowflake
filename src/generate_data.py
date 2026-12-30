@@ -7,7 +7,7 @@ no credentials, no real PII. Emails are fake `customerNNN@example.com`
 and only their SHA-256 + RampID are written out.
 
 Scales (ad-level grain — one row per ad per channel per day):
-  small  : 14 days,  3 campaigns,  5 ads/group  -> ~900 rows,   <1 MB
+  small  : 14 days,  3 campaigns,  5 ads/group  -> 3,390 rows across eight files
   medium : 30 days,  6 campaigns, 10 ads/group  -> ~28k rows,  ~4 MB
   large  : 90 days, 12 campaigns, 20 ads/group  -> 336,520 rows, 48 MB
 

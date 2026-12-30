@@ -10,7 +10,7 @@ data-large:
 	python3 src/generate_data.py --scale large
 
 test:
-	pytest -q
+	python -m pytest -q
 
 lint:
 	ruff check .
