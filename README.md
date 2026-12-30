@@ -1,5 +1,7 @@
 # Campaign performance on Snowflake
 
+[![Run checks](https://github.com/Nkimbengchris/performance-marketing-lakehouse-snowflake/actions/workflows/ci.yml/badge.svg)](https://github.com/Nkimbengchris/performance-marketing-lakehouse-snowflake/actions/workflows/ci.yml)
+
 **Can a media buyer trust the cost per conversion after a platform resends a file?** Five buying platforms report spend. A duplicate ad can inflate the total while leaving a ratio looking plausible. This project checks the ad records before replacing the reporting table.
 
 | Synthetic sample | Ad rows | Campaign rows | Spend | Conversions | Blended cost |
