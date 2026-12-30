@@ -11,15 +11,15 @@
 [Quality rules](sql/05_quality_checks.sql) · [Publication SQL](sql/04_gold.sql) · [Failure tests](tests/test_reconciliation.py) · [Buyer queries](sql/06_buyer_questions.sql)
 
 ```mermaid
-flowchart LR
-  A[Five buying platforms] --> B[Bronze ads]
-  B --> C[Silver ad records]
-  C --> D{Quality checks}
-  D -->|Pass| E[Gold campaign performance]
-  D -->|Fail| F[Keep previous report]
-  G[Creative and audience feeds] --> H[Separate analysis]
-  I[Synthetic identity feed] --> J[Bronze only]
+flowchart TD
+  A["Stage CSVs from five ad platforms"] --> B["COPY INTO Bronze ad tables"]
+  B --> C["Silver UNION ALL preserves ad keys"]
+  C --> D{"Any rows in SILVER.QUALITY_FAILURES?"}
+  D -->|No| E["Replace Gold by day, platform, campaign and channel"]
+  D -->|Yes| F["Raise error and leave Gold unchanged"]
 ```
+
+The reporting path uses five of the eight staged files. Creative, audience and identity data stay outside the spend calculation because they have different keys. [Gold SQL](sql/04_gold.sql) checks the failure view before replacing the table. Its output has one row per day, platform, campaign and channel.
 
 ## Run without a Snowflake account
 
